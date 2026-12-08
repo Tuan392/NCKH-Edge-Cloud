@@ -141,7 +141,45 @@ def update_config(cfg: ThresholdConfig):
 
 @app.get("/api/devices")
 def get_devices():
-    return load_json(DEVICES_FILE, {})
+    # Lấy thông tin tên và vị trí đã đăng ký thủ công
+    devices = load_json(DEVICES_FILE, {})
+
+    if query_api is None:
+        return devices
+
+    # Tìm các node_id đã gửi dữ liệu lên InfluxDB
+    flux_query = f'''
+    from(bucket: "{INFLUX_BUCKET}")
+      |> range(start: -30d)
+      |> filter(fn: (r) => r._measurement == "lab_environment")
+      |> keep(columns: ["node_id"])
+      |> group()
+      |> distinct(column: "node_id")
+    '''
+
+    try:
+        tables = query_api.query(flux_query, org=INFLUX_ORG)
+
+        for table in tables:
+            for record in table.records:
+                node_id = record.values.get("node_id")
+
+                if not node_id:
+                    node_id = record.get_value()
+
+                if node_id:
+                    node_id = str(node_id)
+
+                    if node_id not in devices:
+                        devices[node_id] = {
+                            "display_name": node_id,
+                            "location": ""
+                        }
+
+    except Exception as e:
+        print(f"[DEVICE DISCOVERY ERROR] {e}")
+
+    return devices
 
 
 @app.post("/api/devices")
