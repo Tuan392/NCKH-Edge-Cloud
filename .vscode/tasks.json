@@ -1,0 +1,26 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ON: Khoi dong he thong IoT",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File E:\\NCKH\\start_all.ps1",
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared"
+      },
+      "runOptions": {
+        "runOn": "folderOpen"
+      }
+    },
+    {
+      "label": "OFF: Tat he thong IoT",
+      "type": "shell",
+      "command": "powershell -ExecutionPolicy Bypass -File E:\\NCKH\\stop_all.ps1",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      }
+    }
+  ]
+}

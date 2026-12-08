@@ -1,0 +1,383 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Quản Lý Đa Thiết Bị - Hệ Thống Edge-Cloud</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans">
+  <div class="max-w-7xl mx-auto p-6">
+    <!-- Header -->
+    <div class="flex flex-wrap justify-between items-center border-b border-slate-700 pb-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-cyan-400">Hệ Thống Quản Lý Giám Sát Môi Trường Đa Thiết Bị</h1>
+        <p class="text-sm text-slate-400">Thu thập & quản lý tập trung các nút cảm biến từ InfluxDB Cloud</p>
+      </div>
+      <div class="flex flex-wrap gap-3 mt-3 sm:mt-0">
+        <select id="deviceFilter" onchange="loadData()" class="bg-slate-800 border border-cyan-600 text-cyan-300 rounded px-3 py-2 text-sm font-medium">
+          <option value="ALL">Tất cả thiết bị</option>
+        </select>
+        <select id="timeRange" onchange="loadData()" class="bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm">
+          <option value="15">15 phút qua</option>
+          <option value="30" selected>30 phút qua</option>
+          <option value="60">1 giờ qua</option>
+          <option value="1440">24 giờ qua</option>
+        </select>
+        <a id="exportBtn" href="/api/export-csv?minutes=30&node_id=ALL" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-2 rounded text-sm font-medium">
+          Xuất CSV Cloud
+        </a>
+      </div>
+    </div>
+
+    <!-- Thẻ thông số hiện tại -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+        <div class="text-slate-400 text-sm">Nhiệt độ mới nhất</div>
+        <div class="text-3xl font-bold text-amber-400 mt-1" id="curTemp">-- °C</div>
+        <div class="text-xs text-slate-500 mt-1">Ngưỡng: <span id="lblTempMax">30.0</span> °C</div>
+      </div>
+      <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+        <div class="text-slate-400 text-sm">Độ ẩm mới nhất</div>
+        <div class="text-3xl font-bold text-cyan-400 mt-1" id="curHum">-- %</div>
+        <div class="text-xs text-slate-500 mt-1">Ngưỡng: <span id="lblHumMax">75.0</span> %</div>
+      </div>
+      <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+        <div class="text-slate-400 text-sm">Nồng độ CO₂</div>
+        <div class="text-3xl font-bold text-emerald-400 mt-1" id="curCo2">-- ppm</div>
+        <div class="text-xs text-slate-500 mt-1">Ngưỡng: <span id="lblCo2Max">1000</span> ppm</div>
+      </div>
+      <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+        <div class="text-slate-400 text-sm">Trạng thái & Thiết bị gửi</div>
+        <div class="text-xl font-bold mt-1" id="curStatus">Đang chờ dữ liệu...</div>
+        <div class="text-xs text-slate-400 mt-1" id="curDeviceInfo">Nguồn: -- | Trễ Edge: -- ms</div>
+      </div>
+    </div>
+
+    <!-- Biểu đồ & Khu vực Đăng ký / Sửa thiết bị + Ngưỡng -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
+      <div class="lg:col-span-2 bg-slate-800 p-4 rounded-lg border border-slate-700">
+        <div class="flex justify-between items-center mb-3">
+          <h2 class="text-lg font-semibold">Biểu đồ diễn biến môi trường từ Cloud</h2>
+          <span id="chartDeviceBadge" class="text-xs bg-slate-900 text-cyan-300 border border-slate-700 px-2.5 py-1 rounded">Tất cả thiết bị</span>
+        </div>
+        <canvas id="envChart" height="125"></canvas>
+      </div>
+
+      <div class="space-y-6">
+        <!-- Form Đăng ký / Sửa tên thiết bị -->
+        <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+          <div class="flex justify-between items-center mb-3">
+            <h2 class="text-lg font-semibold text-cyan-300" id="formDeviceTitle">Đăng ký & Định danh thiết bị</h2>
+            <button id="cancelEditBtn" onclick="resetDeviceForm()" class="hidden text-xs text-slate-400 hover:text-white underline">Hủy sửa</button>
+          </div>
+          <div class="space-y-2.5 text-sm">
+            <div>
+              <label class="block text-slate-400 mb-1">Mã thiết bị (node_id từ ESP32)</label>
+              <input id="inpNodeId" type="text" placeholder="VD: esp32_lab306_01" class="w-full bg-slate-900 border border-slate-600 rounded px-3 py-1.5 disabled:opacity-60">
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Tên hiển thị trên hệ thống</label>
+              <input id="inpDisplayName" type="text" placeholder="VD: Thiết bị 01 - Khu vực tủ Rack" class="w-full bg-slate-900 border border-slate-600 rounded px-3 py-1.5">
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Ghi chú vị trí (tùy chọn)</label>
+              <input id="inpLocation" type="text" placeholder="VD: Tầng 3 - Dãy A" class="w-full bg-slate-900 border border-slate-600 rounded px-3 py-1.5">
+            </div>
+            <button id="btnSaveDevice" onclick="registerDevice()" class="w-full bg-cyan-600 hover:bg-cyan-500 py-2 rounded font-medium mt-1">
+              Đăng ký thiết bị
+            </button>
+          </div>
+
+          <!-- Danh sách thiết bị đã đăng ký & chưa đăng ký -->
+          <div class="mt-4 border-t border-slate-700 pt-3">
+            <div class="text-xs text-slate-400 mb-2">Quản lý thiết bị trên hệ thống:</div>
+            <div id="registeredList" class="space-y-1.5 text-xs"></div>
+          </div>
+        </div>
+
+        <!-- Form Ngưỡng cảnh báo chung -->
+        <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+          <h2 class="text-base font-semibold mb-2">Ngưỡng cảnh báo hệ thống</h2>
+          <div class="grid grid-cols-3 gap-2 text-xs">
+            <div>
+              <label class="block text-slate-400 mb-1">Nhiệt (°C)</label>
+              <input id="inpTempMax" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1.5">
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">Độ ẩm (%)</label>
+              <input id="inpHumMax" type="number" step="1" class="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1.5">
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1">CO₂ (ppm)</label>
+              <input id="inpCo2Max" type="number" step="50" class="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1.5">
+            </div>
+          </div>
+          <button onclick="saveConfig()" class="w-full bg-slate-700 hover:bg-slate-600 py-1.5 rounded text-xs font-medium mt-3">
+            Lưu ngưỡng cảnh báo
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bảng dữ liệu chi tiết từ Cloud -->
+    <div class="bg-slate-800 p-4 rounded-lg border border-slate-700">
+      <h2 class="text-lg font-semibold mb-3">Nhật ký dữ liệu từ các thiết bị (10 mẫu mới nhất)</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+          <thead class="text-slate-400 border-b border-slate-700">
+            <tr>
+              <th class="py-2">Thời gian</th>
+              <th>Tên thiết bị (Mã Node)</th>
+              <th>Nhiệt độ (°C)</th>
+              <th>Độ ẩm (%)</th>
+              <th>CO₂ (ppm)</th>
+              <th>Độ trễ Edge (ms)</th>
+              <th>Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="logTableBody" class="divide-y divide-slate-700"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let chart;
+    let registeredDevices = {};
+    let discoveredNodeIds = [];
+
+    async function loadConfig() {
+      const res = await fetch('/api/config');
+      const cfg = await res.json();
+      document.getElementById('inpTempMax').value = cfg.temp_max;
+      document.getElementById('inpHumMax').value = cfg.hum_max;
+      document.getElementById('inpCo2Max').value = cfg.co2_max;
+      document.getElementById('lblTempMax').innerText = cfg.temp_max;
+      document.getElementById('lblHumMax').innerText = cfg.hum_max;
+      document.getElementById('lblCo2Max').innerText = cfg.co2_max;
+    }
+
+    async function saveConfig() {
+      const payload = {
+        temp_max: parseFloat(document.getElementById('inpTempMax').value),
+        hum_max: parseFloat(document.getElementById('inpHumMax').value),
+        co2_max: parseFloat(document.getElementById('inpCo2Max').value)
+      };
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      await loadConfig();
+      alert('Đã cập nhật ngưỡng cảnh báo!');
+    }
+
+    function editDevice(nid) {
+      const info = registeredDevices[nid] || { display_name: '', location: '' };
+      document.getElementById('inpNodeId').value = nid;
+      document.getElementById('inpNodeId').disabled = true;
+      document.getElementById('inpDisplayName').value = info.display_name;
+      document.getElementById('inpLocation').value = info.location || '';
+      document.getElementById('formDeviceTitle').innerText = `Chỉnh sửa: ${nid}`;
+      document.getElementById('btnSaveDevice').innerText = 'Lưu thay đổi';
+      document.getElementById('btnSaveDevice').className = 'w-full bg-amber-600 hover:bg-amber-500 py-2 rounded font-medium mt-1';
+      document.getElementById('cancelEditBtn').classList.remove('hidden');
+      document.getElementById('inpDisplayName').focus();
+    }
+
+    function resetDeviceForm() {
+      document.getElementById('inpNodeId').value = '';
+      document.getElementById('inpNodeId').disabled = false;
+      document.getElementById('inpDisplayName').value = '';
+      document.getElementById('inpLocation').value = '';
+      document.getElementById('formDeviceTitle').innerText = 'Đăng ký & Định danh thiết bị';
+      document.getElementById('btnSaveDevice').innerText = 'Đăng ký thiết bị';
+      document.getElementById('btnSaveDevice').className = 'w-full bg-cyan-600 hover:bg-cyan-500 py-2 rounded font-medium mt-1';
+      document.getElementById('cancelEditBtn').classList.add('hidden');
+    }
+
+    function renderDeviceList() {
+      const listEl = document.getElementById('registeredList');
+      const registeredEntries = Object.entries(registeredDevices);
+      const unregisteredIds = discoveredNodeIds.filter(id => !registeredDevices[id]);
+
+      if (!registeredEntries.length && !unregisteredIds.length) {
+        listEl.innerHTML = '<div class="text-slate-500 italic">Chưa phát hiện thiết bị nào.</div>';
+        return;
+      }
+
+      let html = registeredEntries.map(([nid, info]) => `
+        <div class="flex justify-between items-center bg-slate-900 px-2.5 py-1.5 rounded border border-slate-700">
+          <div class="pr-2">
+            <span class="font-semibold text-cyan-300">${info.display_name}</span>
+            <span class="text-slate-500">(${nid})</span>
+            ${info.location ? `<div class="text-slate-400 text-[11px]">${info.location}</div>` : ''}
+          </div>
+          <div class="flex gap-1 shrink-0">
+            <button onclick="editDevice('${nid}')" class="bg-slate-800 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 rounded px-2 py-0.5">Sửa</button>
+            <button onclick="deleteDevice('${nid}')" class="bg-slate-800 hover:bg-rose-600/30 text-rose-400 border border-rose-500/40 rounded px-2 py-0.5">Xóa</button>
+          </div>
+        </div>
+      `).join('');
+
+      html += unregisteredIds.map(nid => `
+        <div class="flex justify-between items-center bg-slate-900/60 px-2.5 py-1.5 rounded border border-dashed border-slate-700">
+          <div>
+            <span class="text-slate-300 font-medium">${nid}</span>
+            <span class="text-[11px] text-amber-400 ml-1">(Mới - Chưa đặt tên)</span>
+          </div>
+          <button onclick="editDevice('${nid}')" class="bg-cyan-700 hover:bg-cyan-600 text-white rounded px-2 py-0.5 shrink-0">Đặt tên</button>
+        </div>
+      `).join('');
+
+      listEl.innerHTML = html;
+    }
+
+    async function loadDevices() {
+      const res = await fetch('/api/devices');
+      registeredDevices = await res.json();
+      renderDeviceList();
+      updateDeviceDropdown();
+    }
+
+    function updateDeviceDropdown() {
+      const select = document.getElementById('deviceFilter');
+      const currentVal = select.value;
+      const allIds = new Set([...Object.keys(registeredDevices), ...discoveredNodeIds]);
+      let html = '<option value="ALL">Tất cả thiết bị (' + allIds.size + ')</option>';
+      allIds.forEach(nid => {
+        const name = registeredDevices[nid] ? `${registeredDevices[nid].display_name} (${nid})` : nid;
+        html += `<option value="${nid}">${name}</option>`;
+      });
+      select.innerHTML = html;
+      if ([...allIds, 'ALL'].includes(currentVal)) select.value = currentVal;
+    }
+
+    async function registerDevice() {
+      const nodeId = document.getElementById('inpNodeId').value.trim();
+      const displayName = document.getElementById('inpDisplayName').value.trim();
+      const location = document.getElementById('inpLocation').value.trim();
+      if (!nodeId || !displayName) {
+        alert('Vui lòng nhập đầy đủ Mã thiết bị và Tên hiển thị!');
+        return;
+      }
+      await fetch('/api/devices', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ node_id: nodeId, display_name: displayName, location })
+      });
+      resetDeviceForm();
+      await loadDevices();
+      await loadData();
+    }
+
+    async function deleteDevice(nodeId) {
+      if (!confirm(`Xóa định danh của thiết bị "${nodeId}"?`)) return;
+      await fetch(`/api/devices/${encodeURIComponent(nodeId)}`, { method: 'DELETE' });
+      resetDeviceForm();
+      await loadDevices();
+      await loadData();
+    }
+
+    async function loadData() {
+      const mins = document.getElementById('timeRange').value;
+      const selectedNode = document.getElementById('deviceFilter').value || 'ALL';
+      document.getElementById('exportBtn').href = `/api/export-csv?minutes=${mins}&node_id=${encodeURIComponent(selectedNode)}`;
+
+      const badgeText = selectedNode === 'ALL'
+        ? 'Tất cả thiết bị'
+        : (registeredDevices[selectedNode] ? `${registeredDevices[selectedNode].display_name} (${selectedNode})` : selectedNode);
+      document.getElementById('chartDeviceBadge').innerText = badgeText;
+
+      const res = await fetch(`/api/history?minutes=${mins}&node_id=${encodeURIComponent(selectedNode)}`);
+      const data = await res.json();
+
+      if (selectedNode === 'ALL') {
+        discoveredNodeIds = [...new Set(data.map(d => d.node_id))];
+      } else if (!discoveredNodeIds.includes(selectedNode)) {
+        discoveredNodeIds.push(selectedNode);
+      }
+      updateDeviceDropdown();
+      renderDeviceList();
+
+      if (!data.length) {
+        document.getElementById('curStatus').innerText = 'Chưa có dữ liệu mới';
+        document.getElementById('curStatus').className = 'text-lg font-bold mt-1 text-slate-400';
+        return;
+      }
+
+      const latest = data[data.length - 1];
+      document.getElementById('curTemp').innerText = `${latest.temperature} °C`;
+      document.getElementById('curHum').innerText = `${latest.humidity} %`;
+      document.getElementById('curCo2').innerText = `${latest.co2_level} ppm`;
+      document.getElementById('curDeviceInfo').innerText = `Từ: ${latest.device_name} | Trễ Edge: ${latest.edge_latency_ms} ms`;
+
+      const stEl = document.getElementById('curStatus');
+      stEl.innerText = latest.alert_status;
+      stEl.className = latest.alert_status === 'NORMAL'
+        ? 'text-xl font-bold mt-1 text-emerald-400'
+        : 'text-xl font-bold mt-1 text-rose-400';
+
+      const tbody = document.getElementById('logTableBody');
+      tbody.innerHTML = data.slice(-10).reverse().map(r => `
+        <tr>
+          <td class="py-2">${r.time}</td>
+          <td>
+            <span class="font-medium text-cyan-300">${r.device_name}</span>
+            ${r.device_name !== r.node_id ? `<span class="text-xs text-slate-500">(${r.node_id})</span>` : ''}
+          </td>
+          <td>${r.temperature}</td>
+          <td>${r.humidity}</td>
+          <td>${r.co2_level}</td>
+          <td>${r.edge_latency_ms}</td>
+          <td class="${r.alert_status === 'NORMAL' ? 'text-emerald-400' : 'text-rose-400'} font-medium">${r.alert_status}</td>
+        </tr>
+      `).join('');
+
+      // Trục X chỉ hiển thị giờ sạch sẽ, không lặp lại tên thiết bị
+      const labels = data.map(d => d.time);
+      const temps = data.map(d => d.temperature);
+      const hums = data.map(d => d.humidity);
+
+      if (chart) chart.destroy();
+      chart = new Chart(document.getElementById('envChart'), {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Nhiệt độ (°C)', data: temps, borderColor: '#fbbf24', tension: 0.3 },
+            { label: 'Độ ẩm (%)', data: hums, borderColor: '#22d3ee', tension: 0.3 }
+          ]
+        },
+        options: {
+          responsive: true,
+          animation: false,
+          plugins: {
+            tooltip: {
+              callbacks: {
+                afterTitle: (items) => {
+                  if (selectedNode !== 'ALL') return '';
+                  const idx = items[0].dataIndex;
+                  return `Thiết bị: ${data[idx].device_name}`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
+            y: { ticks: { color: '#94a3b8' } }
+          }
+        }
+      });
+    }
+
+    (async () => {
+      await loadConfig();
+      await loadDevices();
+      await loadData();
+      setInterval(loadData, 5000);
+    })();
+  </script>
+</body>
+</html>
